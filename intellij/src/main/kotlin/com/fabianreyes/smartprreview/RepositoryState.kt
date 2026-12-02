@@ -58,7 +58,7 @@ class SmartPrReviewRepository(private val project: Project) {
 
     /** The sign-in of a remote: GitHub plugin account or PAT; Azure DevOps PAT, with the HTTP warning for plain-HTTP servers. */
     fun authFor(remote: RemoteInfo): Auth = when (remote.kind) {
-        ProviderKind.GITHUB -> GitHubAuth(project)
+        ProviderKind.GITHUB -> GitHubAuth()
         ProviderKind.AZURE_DEVOPS -> AzureDevOpsAuth(
             remote.host,
             beforePat = if (remote.origin.startsWith("http:")) HttpConsent.forOrigin(remote.origin) else null,

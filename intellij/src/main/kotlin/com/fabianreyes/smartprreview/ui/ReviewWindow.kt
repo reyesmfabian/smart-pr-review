@@ -4,9 +4,10 @@ import com.fabianreyes.smartprreview.SmartPrReviewBundle.message
 import com.fabianreyes.smartprreview.review.ReviewSession
 import com.intellij.diff.DiffManager
 import com.intellij.diff.requests.SimpleDiffRequest
-import com.intellij.ide.DataManager
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.actionSystem.CommonDataKeys
+import com.intellij.openapi.actionSystem.DataSink
+import com.intellij.openapi.actionSystem.UiDataProvider
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.project.Project
@@ -65,11 +66,14 @@ class ReviewWindow(private val project: Project) : Disposable {
             revision = next
         }
 
-        override fun createCenterPanel(): JComponent = OnePixelSplitter(false, 0.3f).apply {
+        override fun createCenterPanel(): JComponent = object : OnePixelSplitter(false, 0.3f), UiDataProvider {
+            override fun uiDataSnapshot(sink: DataSink) {
+                sink[CommonDataKeys.PROJECT] = project
+            }
+        }.apply {
             firstComponent = panel
             secondComponent = diff.component
             preferredSize = JBUI.size(1200, 750)
-            DataManager.registerDataProvider(this) { id -> if (CommonDataKeys.PROJECT.`is`(id)) project else null }
         }
 
         override fun createActions(): Array<Action> = arrayOf(cancelAction)

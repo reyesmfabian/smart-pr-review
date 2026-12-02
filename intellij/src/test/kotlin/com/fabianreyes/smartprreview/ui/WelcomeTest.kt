@@ -21,14 +21,14 @@ import java.nio.file.Path
 
 class WelcomeTest : BasePlatformTestCase() {
     private val github = RemoteInfo(ProviderKind.GITHUB, "github.com", "https://github.com", "octo", repo = "repo")
-    private val ghAuth by lazy { GitHubAuth(project, MemorySecrets()) }
+    private val ghAuth by lazy { GitHubAuth(MemorySecrets()) }
     private val azure = RemoteInfo(ProviderKind.AZURE_DEVOPS, "dev.azure.com", "https://dev.azure.com", "org", "proj", "repo")
 
     fun testEachStateHasItsTextAndOnlySignedOutHasAnAction() {
         assertEquals("Smart PR Review is disabled in untrusted projects. Trust this project to review its pull requests." to null, welcome(RepositoryState.Untrusted))
         assertEquals("Open a project that contains a Git repository whose remote is on GitHub or Azure DevOps. Git must be installed." to null, welcome(RepositoryState.NoRepository))
         assertEquals("This repository's remote is not on GitHub or Azure DevOps. For Azure DevOps Server, add its host in Settings | Tools | Smart PR Review." to null, welcome(RepositoryState.Unsupported))
-        assertEquals("Sign in to GitHub to review the pull requests of this repository." to "Sign In", welcome(RepositoryState.SignedOut(github, GitHubAuth(project, MemorySecrets()))))
+        assertEquals("Sign in to GitHub to review the pull requests of this repository." to "Sign In", welcome(RepositoryState.SignedOut(github, GitHubAuth(MemorySecrets()))))
         assertEquals("Azure DevOps needs a Personal Access Token with the Code (Read & Write) scope." to "Enter Personal Access Token", welcome(RepositoryState.SignedOut(azure, AzureDevOpsAuth("dev.azure.com", MemorySecrets()))))
         assertEquals("Signed in to octo/repo." to null, welcome(RepositoryState.Ready(Git(Path.of(".")), "origin", github, ghAuth, providerFor(github, ghAuth, MemoryViewedFiles()))))
     }

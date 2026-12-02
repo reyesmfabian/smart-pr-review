@@ -17,8 +17,6 @@ repositories {
 dependencies {
     intellijPlatform {
         intellijIdeaCommunity("2025.1.7")
-        // Compile-time only: the GitHub plugin is an optional dependency in plugin.xml.
-        bundledPlugin("org.jetbrains.plugins.github")
         testFramework(TestFrameworkType.Platform)
     }
     testImplementation("junit:junit:4.13.2")

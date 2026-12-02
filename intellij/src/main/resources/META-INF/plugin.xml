@@ -32,12 +32,6 @@
   ]]></change-notes>
 
   <depends>com.intellij.modules.platform</depends>
-  <depends optional="true" config-file="smartPrReview-github.xml">org.jetbrains.plugins.github</depends>
-
-  <extensionPoints>
-    <extensionPoint qualifiedName="com.fabianreyes.smartprreview.githubTokenSource"
-                    interface="com.fabianreyes.smartprreview.auth.GitHubTokenSource" dynamic="true"/>
-  </extensionPoints>
 
   <resource-bundle>messages.SmartPrReviewBundle</resource-bundle>
 

@@ -3,6 +3,7 @@ package com.fabianreyes.smartprreview.ui.diff
 import com.intellij.openapi.components.Service
 import com.intellij.openapi.components.service
 import com.intellij.openapi.fileEditor.FileEditorManager
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.vfs.VirtualFile
 
@@ -42,7 +43,7 @@ class DiffPreviewTab(private val project: Project) {
         shownTicket = maxOf(shownTicket, ticket)
         // A pinned diff opens next to the preview, as in VS Code; only a new preview replaces the old one.
         val last = if (keep) null else preview?.takeIf { manager.isFileOpen(it) }
-        manager.openFile(file, true)
+        OpenFileDescriptor(project, file).navigate(true)
         last?.let { manager.closeFile(it) }
         pinned.values.removeIf { !manager.isFileOpen(it) }
         if (keep) {
@@ -57,7 +58,7 @@ class DiffPreviewTab(private val project: Project) {
     fun reveal(key: String): Boolean {
         val manager = FileEditorManager.getInstance(project)
         val file = (preview.takeIf { previewKey == key } ?: pinned[key])?.takeIf { manager.isFileOpen(it) } ?: return false
-        manager.openFile(file, true)
+        OpenFileDescriptor(project, file).navigate(true)
         return true
     }
 

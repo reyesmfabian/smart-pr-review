@@ -8,8 +8,10 @@ import org.jetbrains.annotations.PropertyKey
 @NonNls
 private const val BUNDLE = "messages.SmartPrReviewBundle"
 
-object SmartPrReviewBundle : DynamicBundle(BUNDLE) {
+object SmartPrReviewBundle {
+    private val bundle = DynamicBundle(SmartPrReviewBundle::class.java, BUNDLE)
+
     @Nls
     @JvmStatic
-    fun message(@PropertyKey(resourceBundle = BUNDLE) key: String, vararg params: Any): String = getMessage(key, *params)
+    fun message(@PropertyKey(resourceBundle = BUNDLE) key: String, vararg params: Any): String = bundle.getMessage(key, *params)
 }
