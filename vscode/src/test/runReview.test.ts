@@ -410,4 +410,50 @@ suite("runAiReview", () => {
     );
     assert.strictEqual(result.drafts, 2);
   });
+
+  const BASELINE_ANSWER = JSON.stringify({
+    summary: "Two rules are not met.",
+    findings: [
+      { file: "src/app.ts", line: 5, severity: "error", message: "On a changed line" },
+      { file: "app.ts", line: 10, severity: "warning", message: "On an unchanged line" },
+      { file: "Dockerfile", line: 1, severity: "error", message: "There is no Dockerfile" },
+    ],
+  });
+
+  test("a baseline checks whole files of the folders the pull request touches; findings off the diff go to the summary", async () => {
+    const fake = fakeModel(BASELINE_ANSWER);
+    const baseline: Profile = { ...profile("Node"), files: ["app.ts", "Dockerfile"] };
+    const result = await runAiReview(options({ kind: "copilot", id: "copilot", model: fake.model }, [baseline]));
+    assert.deepStrictEqual(result, { drafts: 1, reviewed: ["Node"], failures: [] });
+    // One prompt: docs, the other folder the pull request touches, has none of the files.
+    assert.strictEqual(fake.prompts.length, 1);
+    assert.match(
+      fake.prompts[0],
+      /## Folder\n\nsrc\n\n## Missing files\n\nThe folder has no file for:\n\n- src\/Dockerfile\n\n## src\/app\.ts\n\n```\n1\| line 1\n/,
+    );
+    assert.doesNotMatch(fake.prompts[0], /```diff/);
+    assert.deepStrictEqual(
+      session
+        .require()
+        .drafts.all()
+        .map((d) => [d.path, d.startLine]),
+      [["src/app.ts", 5]],
+    );
+    assert.strictEqual(
+      session.require().drafts.summary(),
+      "### Node (copilot (fake))\n\n**src**: Two rules are not met.\n\n- `src/app.ts:10` — On an unchanged line\n\n- `src/Dockerfile:1` — There is no Dockerfile",
+    );
+  });
+
+  test("a baseline runs with a CLI engine too, is skipped where no touched folder has its files, and reports what does not fit a model", async () => {
+    const cli = await cliEngine(BASELINE_ANSWER);
+    const applies = await runAiReview(options(cli, [{ ...profile("Node"), files: ["app.ts"] }]));
+    assert.deepStrictEqual(applies, { drafts: 1, reviewed: ["Node"], failures: [] });
+    const skipped = await runAiReview(options(cli, [{ ...profile("Java"), files: ["pom.xml"] }]));
+    assert.deepStrictEqual(skipped, { drafts: 0, reviewed: [], failures: [] });
+    const small = fakeModel(BASELINE_ANSWER, 100);
+    await runAiReview(options({ kind: "url", id: "qwen", model: small.model }, [{ ...profile("Tiny"), files: ["app.ts"] }]));
+    assert.strictEqual(small.prompts.length, 0);
+    assert.match(session.require().drafts.summary(), /### Tiny \(qwen \(fake\)\)\n\nNot reviewed, too large for the model: src$/);
+  });
 });

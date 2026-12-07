@@ -17,9 +17,17 @@ export interface Profile {
   source: "repository" | "bundled";
   /** A repository profile whose working-copy content differs from the pull request base. */
   local: boolean;
+  /**
+   * Baselines only (see loadProfiles): globs, from a service folder, of the files to check whole, whether or
+   * not the pull request changes them.
+   */
+  files?: string[];
 }
 
-export type ProfileContent = Pick<Profile, "name" | "description" | "include" | "exclude" | "body">;
+export type ProfileContent = Pick<Profile, "name" | "description" | "include" | "exclude" | "body" | "files">;
+
+/** Folder of the baselines, next to the profiles folder. */
+const BASELINES = "baselines";
 
 /** Reads "---\n<yaml>\n---\n<body>". Undefined when there is no frontmatter or no name. */
 export function parseProfile(text: string): ProfileContent | undefined {
@@ -37,7 +45,7 @@ export function parseProfile(text: string): ProfileContent | undefined {
   if (typeof data !== "object" || data === null) {
     return undefined;
   }
-  const { name, description, include, exclude } = data as Record<string, unknown>;
+  const { name, description, include, exclude, files } = data as Record<string, unknown>;
   if (typeof name !== "string" || !name.trim()) {
     return undefined;
   }
@@ -49,6 +57,7 @@ export function parseProfile(text: string): ProfileContent | undefined {
     include: globs(include),
     exclude: globs(exclude),
     body: (match[2] ?? "").trim(),
+    ...(globs(files).length ? { files: globs(files) } : {}),
   };
 }
 
@@ -75,19 +84,23 @@ export interface ProfileSources {
  * request touches: those it adds are ignored and those it modifies, renames or deletes are read at the
  * base, so a pull request cannot change the profile that reviews it. Bundled profiles fill in the names
  * the repository does not define.
+ *
+ * Baselines come last, under the same rules, from the `baselines` folder next to the profiles folder: the
+ * profiles there that name `files`.
  */
 export async function loadProfiles(s: ProfileSources): Promise<Profile[]> {
-  const repository = await repositoryProfiles(s);
+  const repository = await repositoryProfiles(s, false);
+  const baselines = await repositoryProfiles({ ...s, folder: join(s.folder, "..", BASELINES) }, true);
   const names = new Set(repository.map((p) => p.name));
   const bundled = await Promise.all((await markdownFiles(s.bundledDir)).map((file) => file.read()));
   const extra = bundled
     .map(parseProfile)
     .filter((p): p is ProfileContent => p !== undefined && !names.has(p.name))
     .map((p): Profile => ({ ...p, source: "bundled", local: false }));
-  return [...repository, ...extra];
+  return [...repository, ...extra, ...baselines];
 }
 
-async function repositoryProfiles(s: ProfileSources): Promise<Profile[]> {
+async function repositoryProfiles(s: ProfileSources, baselines: boolean): Promise<Profile[]> {
   const absolute = resolve(s.repoRoot, s.folder);
   const inside = relative(s.repoRoot, absolute);
   // The setting can come from the repository's .vscode/settings.json: never read outside the repository.
@@ -115,9 +128,12 @@ async function repositoryProfiles(s: ProfileSources): Promise<Profile[]> {
     const read = working.get(path);
     const text = changedByPullRequest.has(path) || !read ? base : await read();
     const parsed = text === undefined ? undefined : parseProfile(text);
-    if (parsed) {
-      profiles.push({ ...parsed, source: "repository", local: text !== base });
+    // `files` is what makes a baseline: a review profile never has it, and a baseline without it checks nothing.
+    if (!parsed || (baselines && !parsed.files)) {
+      continue;
     }
+    const { files, ...content } = parsed;
+    profiles.push({ ...content, ...(baselines ? { files } : {}), source: "repository", local: text !== base });
   }
   return profiles;
 }
@@ -125,4 +141,37 @@ async function repositoryProfiles(s: ProfileSources): Promise<Profile[]> {
 async function markdownFiles(dir: string): Promise<{ name: string; read: () => Promise<string> }[]> {
   const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
   return entries.filter((e) => e.isFile() && e.name.endsWith(".md")).map((e) => ({ name: e.name, read: () => readFile(join(dir, e.name), "utf8") }));
+}
+
+/** The first-level folders the pull request touches: in a monorepo, the services it belongs to. */
+export function touchedFolders(changed: readonly ChangedFile[]): string[] {
+  const paths = changed.flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path]));
+  return [...new Set(paths.filter((p) => p.includes("/")).map((p) => p.slice(0, p.indexOf("/"))))].sort();
+}
+
+export interface BaselineTarget {
+  /** A first-level folder the pull request touches. */
+  folder: string;
+  /** Its files the baseline names, from the repository root. */
+  files: string[];
+  /** Globs of the baseline that match no file of the folder. */
+  missing: string[];
+}
+
+/**
+ * Where a baseline applies: the folders the pull request touches that have, at `sha`, at least one of its
+ * files. That keeps folders that are not services (.github, docs) out, and lets a repository have a baseline
+ * per kind of service.
+ */
+export async function baselineTargets(repoRoot: string, sha: string, changed: readonly ChangedFile[], globs: readonly string[]): Promise<BaselineTarget[]> {
+  const targets: BaselineTarget[] = [];
+  for (const folder of touchedFolders(changed)) {
+    const listing = await git.listFiles(repoRoot, sha, folder);
+    const matches = (glob: string) => listing.filter((path) => minimatch(path.slice(folder.length + 1), glob, { dot: true }));
+    const files = [...new Set(globs.flatMap(matches))].sort();
+    if (files.length) {
+      targets.push({ folder, files, missing: globs.filter((glob) => matches(glob).length === 0) });
+    }
+  }
+  return targets;
 }

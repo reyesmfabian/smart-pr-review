@@ -6,8 +6,8 @@ import type { LineRange } from "../git";
 import * as git from "../git";
 import type { ReviewSession } from "../review/session";
 import { type ChatModel, promptsWithinLimit, runChat, runCli } from "./engines";
-import { appliesTo, type Profile } from "./profiles";
-import { buildPrompt, parseReviewOutput, placeFindings, type ReviewOutput } from "./review";
+import { appliesTo, baselineTargets, type Profile } from "./profiles";
+import { buildBaselinePrompt, buildPrompt, type Finding, parseReviewOutput, placeFindings, type ReviewOutput } from "./review";
 
 export type Engine =
   /** `model` is the one picked for this review (already in `args`); without it the CLI uses its own default. */
@@ -236,7 +236,82 @@ export async function removeAgentConfiguration(dir: string, warn: (message: stri
   await walk(dir);
 }
 
+/** The answer of the engine for `profile`, logged whole when it is not the expected JSON. */
+function parseAnswer(o: AiReviewOptions, profile: Profile, answer: string): ReviewOutput {
+  try {
+    return parseReviewOutput(answer);
+  } catch (error) {
+    o.log.error(`Answer for ${profile.name} with ${engineLabel(o.engine)}:\n${answer}`);
+    throw error;
+  }
+}
+
+/**
+ * Checks each service folder the pull request touches against a baseline: the files the baseline names, whole and
+ * as the head has them, instead of the diff. Every engine gets them in the prompt. Undefined when it applies to no folder.
+ */
+async function reviewBaseline(o: AiReviewOptions, baseline: Profile, worktree: string | undefined): Promise<ReviewOutput | undefined> {
+  const c = o.session.require();
+  const root = o.session.repoRoot;
+  const targets = await baselineTargets(root, c.pr.headSha, c.files, baseline.files ?? []);
+  if (targets.length === 0) {
+    return undefined;
+  }
+  const summaries: string[] = [];
+  const findings: Finding[] = [];
+  const errors: string[] = [];
+  for (const { folder, files, missing } of targets) {
+    const contents = new Map<string, string>();
+    for (const path of files) {
+      const text = await git.showFile(root, c.pr.headSha, path);
+      if (!isBinary(text)) {
+        contents.set(path, text);
+      }
+    }
+    // ponytail: one prompt per folder, never split; a baseline that names more than the model takes is reported, not halved.
+    const prompt = buildBaselinePrompt(baseline, folder, contents, missing, o.language);
+    o.log.trace(`Prompt for ${baseline.name} in ${folder}:\n${prompt}`);
+    try {
+      let answer: string;
+      if (o.engine.kind === "cli") {
+        answer = await runCli(o.engine.executable, o.engine.args, prompt, worktree ?? root, o.token, o.timeoutMs);
+      } else {
+        const { skipped } = await promptsWithinLimit(o.engine.model, [folder], async () => prompt, o.token);
+        if (skipped.length) {
+          summaries.push(vscode.l10n.t("Not reviewed, too large for the model: {0}", folder));
+          continue;
+        }
+        answer = await runChat(o.engine.model, prompt, o.token, o.timeoutMs);
+      }
+      const output = parseAnswer(o, baseline, answer);
+      if (output.summary) {
+        summaries.push(`**${folder}**: ${output.summary}`);
+      }
+      // Engines name a file from the folder, or by its absolute path in the worktree.
+      const inFolder = (file: string) =>
+        files.find((path) => file === path || file.endsWith(`/${path}`)) ?? (file.startsWith(`${folder}/`) ? file : `${folder}/${file}`);
+      findings.push(...output.findings.map((f) => ({ ...f, file: inFolder(f.file) })));
+    } catch (error) {
+      if (error instanceof vscode.CancellationError) {
+        throw error;
+      }
+      errors.push(error instanceof Error ? error.message : String(error));
+      o.log.error(`${baseline.name} in ${folder} with ${engineLabel(o.engine)}: ${errors[errors.length - 1]}`);
+    }
+  }
+  if (errors.length === targets.length) {
+    throw new Error(errors[0]);
+  }
+  if (errors.length) {
+    summaries.push(vscode.l10n.t("{0} of {1} part(s) of this review failed: {2}", errors.length, targets.length, [...new Set(errors)].join("; ")));
+  }
+  return { summary: summaries.join("\n\n"), findings };
+}
+
 async function reviewWithProfile(o: AiReviewOptions, profile: Profile, worktree: string | undefined): Promise<ReviewOutput | undefined> {
+  if (profile.files) {
+    return reviewBaseline(o, profile, worktree);
+  }
   const c = o.session.require();
   const root = o.session.repoRoot;
   const files = c.files.filter((f) => f.status !== "D" && appliesTo(profile, f.path)).map((f) => f.path);
@@ -252,14 +327,7 @@ async function reviewWithProfile(o: AiReviewOptions, profile: Profile, worktree:
       c.files.filter((f) => paths.includes(f.path)).flatMap((f) => (f.oldPath ? [f.oldPath, f.path] : [f.path])),
     );
   const context = { language: o.language, title: c.pr.title, description: c.pr.body };
-  const parse = (output: string) => {
-    try {
-      return parseReviewOutput(output);
-    } catch (error) {
-      o.log.error(`Answer for ${profile.name} with ${engineLabel(o.engine)}:\n${output}`);
-      throw error;
-    }
-  };
+  const parse = (output: string) => parseAnswer(o, profile, output);
   if (o.engine.kind === "cli") {
     const prompt = buildPrompt(profile, files, await diffOf(files), context);
     o.log.trace(`Prompt for ${profile.name}:\n${prompt}`);
@@ -330,6 +398,7 @@ async function applyOutput(o: AiReviewOptions, profile: Profile, output: ReviewO
     changed,
     lineCounts,
     label: o.labelComments,
+    baseline: profile.files !== undefined,
   });
   for (const f of placement.discarded) {
     o.log.warn(`${profile.name}: dropped a finding about ${f.file}, which is not part of the pull request`);

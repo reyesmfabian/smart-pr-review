@@ -51,6 +51,10 @@ class Git(val root: Path) {
     /** Content of `path` at `sha`, or "" when the file does not exist there. */
     fun showFile(sha: String, path: String): String = tryRun("show", "$sha:$path") ?: ""
 
+    /** Paths, from the repository root, of every file under `folder` at `sha`. */
+    fun listFiles(sha: String, folder: String): List<String> =
+        (tryRun("ls-tree", "-r", "-z", "--name-only", sha, "--", "$folder/") ?: "").split('\u0000').filter { it.isNotEmpty() }
+
     /** Head-side lines covered by the diff hunks of `file` (the lines GitHub accepts review comments on). */
     fun diffRanges(base: String, head: String, file: ChangedFile): List<LineRange> = parseHunkRanges(fileDiff(base, head, file, 3))
 

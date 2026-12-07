@@ -11,17 +11,38 @@ import {
   describeFailures,
   installGuide,
   orderModels,
+  profileItems,
   profilesFolder,
   profileTemplate,
   reviewWithAi,
 } from "../ai/commands";
-import { parseProfile } from "../ai/profiles";
+import { parseProfile, type Profile } from "../ai/profiles";
 import { DraftComment } from "../review/comments";
 import { ReviewSession } from "../review/session";
 import { FakeProvider, memento, secrets } from "./fakes";
 import { makeRepo } from "./repo";
 
 suite("AI commands", () => {
+  test("the picker lists the baselines under their own heading, and no headings without baselines", () => {
+    const review: Profile = { name: "Security", description: "", include: [], exclude: [], body: "", source: "repository", local: false };
+    const baseline: Profile = { ...review, name: "Node", files: ["package.json"] };
+    assert.deepStrictEqual(
+      profileItems([review], new Set([review])).map((i) => [i.label, i.picked]),
+      [["Security", true]],
+    );
+    const items = profileItems([baseline, review], new Set([review]));
+    assert.deepStrictEqual(
+      items.map((i) => [i.label, i.kind === vscode.QuickPickItemKind.Separator, i.picked ?? false]),
+      [
+        ["Review profiles", true, false],
+        ["Security", false, true],
+        ["Baseline", true, false],
+        ["Node", false, false],
+      ],
+    );
+    assert.strictEqual(items[3].detail, "No folder the pull request touches has the files of this baseline.");
+  });
+
   test("runs one AI review at a time: a second one while the first is on does not start", async () => {
     const repo = await makeRepo();
     const session = new ReviewSession(new FakeProvider(repo), repo.root, "origin", memento(), "github:octo/app");

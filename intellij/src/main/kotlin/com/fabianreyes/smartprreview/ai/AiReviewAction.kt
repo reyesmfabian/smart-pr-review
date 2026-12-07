@@ -48,12 +48,14 @@ class AiReviewAction : DumbAwareAction(message("ai.reviewWithAi"), null, AllIcon
         if (c == null) return finish(project)
         val folder = repositorySafe(SmartPrReviewProjectSettings.getInstance(project).profilesPath, c.files, DEFAULT_PROFILES_FOLDER)
         var profiles = emptyList<Profile>()
+        var applies = emptySet<Profile>()
         object : Task.Backgroundable(project, message("ai.reviewWithAi"), false) {
             override fun run(indicator: ProgressIndicator) {
                 profiles = loadProfiles(ProfileSources(session.git, folder, c.mergeBase, c.files, ::bundledProfiles))
+                applies = profilesThatApply(session.git, c.pr.headSha, c.files, profiles)
             }
 
-            override fun onSuccess() = stage(project) { chooseProfiles(project, session, c, profiles) }
+            override fun onSuccess() = stage(project) { chooseProfiles(project, session, c, profiles, applies) }
             override fun onThrowable(error: Throwable) {
                 finish(project)
                 fail(project, error)
@@ -61,13 +63,12 @@ class AiReviewAction : DumbAwareAction(message("ai.reviewWithAi"), null, AllIcon
         }.queue()
     }
 
-    private fun chooseProfiles(project: Project, session: ReviewSession, c: OpenPullRequest, profiles: List<Profile>) {
-        val changed = c.files.filter { it.status != com.fabianreyes.smartprreview.git.ChangedFile.Status.D }.map { it.path }
+    private fun chooseProfiles(project: Project, session: ReviewSession, c: OpenPullRequest, profiles: List<Profile>, applies: Set<Profile>) {
         if (profiles.isEmpty()) {
             notify(project, NotificationType.WARNING, message("ai.noProfiles"))
             return finish(project)
         }
-        val dialog = ProfilePicker(project, profiles, changed)
+        val dialog = ProfilePicker(project, profiles, applies)
         val selected = if (dialog.showAndGet()) dialog.selected else emptyList()
         if (selected.isEmpty()) return finish(project)
         val settings = SmartPrReviewSettings.getInstance()

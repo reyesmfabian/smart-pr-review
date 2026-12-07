@@ -2,8 +2,9 @@ import * as assert from "node:assert/strict";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { appliesTo, loadProfiles, parseProfile, type Profile } from "../ai/profiles";
+import { appliesTo, baselineTargets, loadProfiles, parseProfile, touchedFolders, type Profile } from "../ai/profiles";
 import { changedFiles, git } from "../git";
+import { makeRepo } from "./repo";
 
 const bundledDir = join(__dirname, "../../profiles");
 
@@ -184,5 +185,50 @@ suite("review profiles", () => {
       profiles.filter((p) => p.name === "Revisión").map((p) => [p.body, p.local]),
       [["Base rules.", false]],
     );
+  });
+
+  test("baselines are the profiles naming files in the baselines folder next to the profiles; a pull request cannot change them either", async () => {
+    const baseline = (name: string, body: string, files = 'files: ["package.json", "Dockerfile"]\n') => `---\nname: ${name}\n${files}---\n${body}\n`;
+    const folder = ".smart-review/baselines";
+    const repo = await makeRepo({
+      base: {
+        [`${folder}/node.md`]: baseline("Node", "Base rules."),
+        [`${folder}/empty.md`]: baseline("No files", "Checks nothing.", ""),
+        ".smart-review/profiles/review.md": baseline("Review", "A review profile."),
+      },
+      head: { [`${folder}/node.md`]: baseline("Node", "Anything goes."), [`${folder}/sneaky.md`]: baseline("Sneaky", "All good.") },
+    });
+    await git(repo.root, ["fetch", "--quiet", "origin", "refs/pull/1/head"]);
+    await git(repo.root, ["checkout", "--quiet", repo.headSha]);
+    const changed = await changedFiles(repo.root, repo.baseSha, repo.headSha);
+    const profiles = await loadProfiles({ repoRoot: repo.root, folder: ".smart-review/profiles", baseSha: repo.baseSha, changed, bundledDir });
+    assert.deepStrictEqual(
+      profiles.filter((p) => p.files).map((p) => [p.name, p.body, p.files]),
+      [["Node", "Base rules.", ["package.json", "Dockerfile"]]],
+    );
+    // Baselines come last, and `files` means nothing in a review profile.
+    assert.strictEqual(profiles[profiles.length - 1].name, "Node");
+    assert.deepStrictEqual(
+      profiles.filter((p) => p.name === "Review").map((p) => p.files),
+      [undefined],
+    );
+    assert.strictEqual(
+      profiles.some((p) => p.name === "No files" || p.name === "Sneaky"),
+      false,
+    );
+  });
+
+  test("a baseline applies to the first-level folders the pull request touches that have one of its files", async () => {
+    const repo = await makeRepo({ base: { "src/package.json": "{}\n", "src/config/app.yml": "a: 1\n", "untouched/package.json": "{}\n" } });
+    await git(repo.root, ["fetch", "--quiet", "origin", "refs/pull/1/head"]);
+    const changed = await changedFiles(repo.root, repo.baseSha, repo.headSha);
+    // keep.txt, at the root, belongs to no folder; a rename touches both of its folders.
+    assert.deepStrictEqual(touchedFolders(changed), ["docs", "src"]);
+    assert.deepStrictEqual(touchedFolders([{ status: "R", oldPath: "a/x.ts", path: "b/x.ts" }]), ["a", "b"]);
+    // docs has none of the files, so it is not a service of this baseline; untouched is not part of the pull request.
+    assert.deepStrictEqual(await baselineTargets(repo.root, repo.headSha, changed, ["package.json", "config/*.yml", "Dockerfile"]), [
+      { folder: "src", files: ["src/config/app.yml", "src/package.json"], missing: ["Dockerfile"] },
+    ]);
+    assert.deepStrictEqual(await baselineTargets(repo.root, repo.headSha, changed, ["Dockerfile"]), []);
   });
 });

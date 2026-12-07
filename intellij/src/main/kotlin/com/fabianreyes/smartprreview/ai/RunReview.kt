@@ -176,7 +176,7 @@ private fun runProfiles(o: AiReviewOptions, c: OpenPullRequest, git: Git, worktr
 
 private fun reviewWithProfile(o: AiReviewOptions, c: OpenPullRequest, git: Git, profile: Profile, worktree: Path?): Outcome {
     val files = c.files.filter { it.status != ChangedFile.Status.D && appliesTo(profile.include, profile.exclude, it.path) }.map { it.path }
-    if (files.isEmpty()) return Outcome.Skipped
+    if (profile.files == null && files.isEmpty()) return Outcome.Skipped
     // With the old path of renamed files, so a rename is not sent as a whole new file.
     fun diffOf(paths: List<String>) = git.diffText(c.mergeBase, c.pr.headSha, c.files.filter { it.path in paths }.flatMap { listOfNotNull(it.oldPath, it.path) })
     val content = ProfileContent(profile.name, profile.description, profile.include, profile.exclude, profile.body)
@@ -189,7 +189,7 @@ private fun reviewWithProfile(o: AiReviewOptions, c: OpenPullRequest, git: Git, 
         throw e
     }
     return try {
-        when (val engine = o.engine) {
+        if (profile.files != null) reviewBaseline(o, c, git, content, profile.files, worktree, stop, ::parse) else when (val engine = o.engine) {
             is Engine -> Outcome.Answer(parse(runCli(engine, buildPrompt(content, files, diffOf(files), context), checkNotNull(worktree), o.indicator, o.timeoutMs, stop = stop)))
             is UrlEngine -> {
                 // It cannot read the repository: it gets the new version of each file too, in parts that fit its window.
@@ -208,6 +208,51 @@ private fun reviewWithProfile(o: AiReviewOptions, c: OpenPullRequest, git: Git, 
         LOG.warn("${profile.name} with ${engineLabel(o.engine)}: ${e.message}${if (stderr.isNotEmpty()) "\n$stderr" else ""}")
         Outcome.Failed(e.message ?: e.toString())
     }
+}
+
+/**
+ * Checks each service folder the pull request touches against a baseline: the files it names ([globs]), whole and as
+ * the head has them, instead of the diff. Every engine gets them in the prompt. Skipped when it applies to no folder.
+ */
+private fun reviewBaseline(
+    o: AiReviewOptions, c: OpenPullRequest, git: Git, baseline: ProfileContent, globs: List<String>, worktree: Path?,
+    stop: () -> Boolean, parse: (String) -> ReviewOutput,
+): Outcome {
+    val targets = baselineTargets(git, c.pr.headSha, c.files, globs)
+    if (targets.isEmpty()) return Outcome.Skipped
+    val summaries = mutableListOf<String>()
+    val findings = mutableListOf<Finding>()
+    val errors = mutableListOf<String>()
+    for ((folder, files, missing) in targets) {
+        val contents = files.associateWith { git.showFile(c.pr.headSha, it) }.filterValues { !isBinary(it) }
+        // ponytail: one prompt per folder, never split; a baseline that names more than the model takes is reported, not halved.
+        val prompt = buildBaselinePrompt(baseline, folder, contents, missing, o.language)
+        try {
+            val answer = when (val engine = o.engine) {
+                is Engine -> runCli(engine, prompt, checkNotNull(worktree), o.indicator, o.timeoutMs, stop = stop)
+                is UrlEngine -> {
+                    if (promptsWithinLimit(listOf(folder), engine.maxInputTokens) { _, _ -> prompt }.skipped.isNotEmpty()) {
+                        summaries += SmartPrReviewBundle.message("ai.tooLargeForModel", folder)
+                        continue
+                    }
+                    runChat(engine, prompt, o.indicator, o.timeoutMs, stop)
+                }
+            }
+            val output = parse(answer)
+            if (output.summary.isNotEmpty()) summaries += "**$folder**: ${output.summary}"
+            // Engines name a file from the folder, or by its absolute path in the worktree.
+            fun inFolder(file: String) = files.find { file == it || file.endsWith("/$it") } ?: if (file.startsWith("$folder/")) file else "$folder/$file"
+            findings += output.findings.map { it.copy(file = inFolder(it.file)) }
+        } catch (e: EngineCancelled) {
+            throw e
+        } catch (e: Exception) {
+            errors += e.message ?: e.toString()
+            LOG.warn("${baseline.name} in $folder with ${engineLabel(o.engine)}: ${errors.last()}")
+        }
+    }
+    if (errors.size == targets.size) throw EngineException(errors.first())
+    if (errors.isNotEmpty()) summaries += SmartPrReviewBundle.message("ai.partsFailed", errors.size, targets.size, errors.distinct().joinToString("; "))
+    return Outcome.Answer(ReviewOutput(summaries.joinToString("\n\n"), findings))
 }
 
 /**
@@ -248,7 +293,7 @@ private fun applyOutput(o: AiReviewOptions, c: OpenPullRequest, git: Git, profil
         changed[path] = git.changedRanges(c.mergeBase, c.pr.headSha, file)
         lineCounts[path] = countLines(git.showFile(c.pr.headSha, path))
     }
-    val placement = placeFindings(findings, PlacementContext(profile.name, engineLabel(o.engine), commentable, changed, lineCounts, o.labelComments))
+    val placement = placeFindings(findings, PlacementContext(profile.name, engineLabel(o.engine), commentable, changed, lineCounts, o.labelComments, baseline = profile.files != null))
     for (f in placement.discarded) LOG.warn("${profile.name}: dropped a finding about ${f.file}, which is not part of the pull request")
     for (f in placement.unchanged) LOG.warn("${profile.name}: dropped a finding on ${f.file}:${f.line}, a line the pull request does not change: ${f.message}")
     // The git calls above take a while: recheck right before writing, and write to c's own store.

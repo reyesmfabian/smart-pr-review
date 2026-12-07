@@ -176,5 +176,8 @@
   "API key of an AI engine": "API key de un engine de IA",
   "API key of {0}": "API key de {0}",
   "The key {0} expects. Leave it empty to remove the stored key.": "La clave que espera {0}. Déjala vacía para eliminar la clave guardada.",
-  "{0} did not answer like an OpenAI-compatible API. Check the url of the engine.": "{0} no respondió como una API compatible con OpenAI. Revisa la url del engine."
+  "{0} did not answer like an OpenAI-compatible API. Check the url of the engine.": "{0} no respondió como una API compatible con OpenAI. Revisa la url del engine.",
+  "Review profiles": "Perfiles de revisión",
+  "Baseline": "Línea base",
+  "No folder the pull request touches has the files of this baseline.": "Ninguna carpeta que toca el pull request tiene los archivos de esta línea base."
 }

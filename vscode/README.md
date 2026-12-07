@@ -49,6 +49,20 @@ Review the changes for security problems. For each one, say how it could be expl
 - *General*, *Security* and *Performance* ship with the extension; a repository profile with the same name replaces the bundled one.
 - A pull request cannot change the profiles that review it: profiles it modifies are read from the base, and profiles it adds are ignored. Your uncommitted edits apply at once (marked *local*).
 
+**Baselines** check what every service of a monorepo must always have (a dependency version, a Dockerfile rule), whether or not the pull request changes it. A baseline is a profile in `.smart-review/baselines/` (the `baselines` folder next to the profiles folder) that names `files` instead of `include`, from the service folder:
+
+```markdown
+---
+name: Node services
+files:
+  - "package.json"
+  - "Dockerfile"
+---
+`package.json` depends on `@acme/logging` 4.x. The Dockerfile does not run as root.
+```
+
+Each first-level folder the pull request touches is checked when it has one of those files: they are sent whole, instead of the diff. Findings on changed lines become drafts and the rest are listed in the review summary, since a pull request takes no comments there. Baselines have their own heading in the picker. See [Baselines](https://github.com/reyesmfabian/smart-pr-review/blob/main/docs/review-profiles.md#baselines).
+
 **Engines** — the profile says *what* to review; you choose *who* reviews when you run it (`smartPrReview.defaultEngine` is preselected):
 
 | Engine | How it runs | Needs |

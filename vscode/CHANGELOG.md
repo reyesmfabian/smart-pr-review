@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 — 2026-12-02
+
+### Added
+- Baselines: profiles in `.smart-review/baselines/` (the `baselines` folder next to the profiles folder) that name `files` are checked against each first-level folder the pull request touches, for monorepos with a folder per service. The files are sent whole, whether or not the pull request changes them, so a service that fell behind a shared rule (a dependency version, a Dockerfile rule) is reported. Findings on changed lines become drafts and the rest go to the review summary. **Review with AI** lists baselines under their own heading.
+
 ## 0.4.0 — 2026-11-19
 
 ### Added

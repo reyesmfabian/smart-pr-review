@@ -179,10 +179,43 @@ For each problem, say who is affected and how to fix it.
 
 To tune *Security* for your project, create `.smart-review/profiles/security.md` with `name: Security`. It replaces the bundled one. Start from the [bundled version](../profiles/security.md) and add your project's rules, for example "All SQL goes through `db.query` with parameters; flag any other way of running SQL".
 
+## Baselines
+
+A profile reviews what a pull request **changes**. A baseline checks what a service must **always have**, changed or not: a dependency at a given version, a Dockerfile that does not run as root, a required setting. It is meant for monorepos with one folder per service at the repository root, where a diff never shows that an old service fell behind.
+
+```markdown
+---
+name: Node services
+description: Dependencies and Dockerfile every Node service must have
+files:
+  - "package.json"
+  - "Dockerfile"
+  - "config/*.yml"
+---
+Every service must meet these rules.
+
+- `package.json` depends on `@acme/logging` 4.x, and has no `moment` dependency.
+- The Dockerfile starts from `node:22-alpine` and does not run as root.
+- `config/production.yml` sets `healthcheck.path`.
+
+Severity: error for a missing or wrong dependency, warning for the rest.
+```
+
+- **Where they live.** In the `baselines` folder next to the profiles folder: `.smart-review/baselines/` by default. The rules of the profiles folder apply: one `.md` file per baseline, no subfolders, and a pull request cannot change the baselines that check it.
+- **`files`** is what makes a baseline: globs of the files to read, written from the service folder (`package.json`, not `billing/package.json`). A file in that folder without `files` is ignored. `include` and `exclude` are not used.
+- **Which services.** You do not list them. Each first-level folder the pull request touches is checked, when it has at least one of the baseline's files. So a pull request that changes `billing/src/api.ts` checks `billing/package.json`, `billing/Dockerfile` and `billing/config/*.yml`, and nothing of the other services. Folders that are not services (`docs/`, `.github/`) have none of the files and are left alone, and a repository can have a baseline per kind of service (one naming `package.json`, another `pom.xml`).
+- **What is sent.** Those files, whole, as the pull request leaves them, and the globs that matched nothing, so a missing file can be reported. The diff is not sent. Name few, small files: all of them go in one request per service, and a service whose files do not fit the model is reported as not reviewed.
+- **Where the findings go.** A finding on a line the pull request changes becomes a draft comment, like any other. The rest cannot be commented on in a pull request, so they are listed in the review summary with their file and line.
+- **In the picker.** **Review with AI** lists baselines under their own heading, checked when they apply to the pull request. Uncheck them to run a review without the baseline, or check only them.
+
+A baseline whose service has none of its files at all is skipped: there is nothing to tell that the folder is a service of that kind.
+
+Rules a script can check exactly (a pinned version, a required key) are better enforced in CI, which runs on every pull request and can block the merge. A baseline earns its place for rules that are hard to script, and for telling the reviewer about them at review time.
+
 ## Before you commit
 
 - [ ] The frontmatter has a `name`, and it does not collide with another profile unless you mean to replace it.
 - [ ] `include` matches the files you expect, and `exclude` leaves out generated and vendored files.
 - [ ] The instructions name concrete problems in your project's terms, and what not to report.
-- [ ] Nothing asks for another output format or language, or for comments on unchanged lines.
+- [ ] Nothing asks for another output format or language, or for comments on unchanged lines (a baseline is for those).
 - [ ] You ran **Review with AI** on a pull request that touches matching files, with your uncommitted profile (*local*), and the comments were worth keeping.

@@ -557,4 +557,45 @@ class RunReviewTest : BasePlatformTestCase() {
         assertEquals(2, worktreeCount())
         assertTrue(outside.resolve("secret").exists())
     }
+
+    // ---- baselines ----
+
+    private val baselineAnswer = """
+        {"summary":"Two rules are not met.","findings":[
+          {"file":"src/app.ts","line":5,"severity":"error","message":"On a changed line"},
+          {"file":"app.ts","line":10,"severity":"warning","message":"On an unchanged line"},
+          {"file":"Dockerfile","line":1,"severity":"error","message":"There is no Dockerfile"}
+        ]}
+    """.trimIndent()
+
+    private fun baseline(name: String, vararg files: String) = profile(name).copy(files = files.toList())
+
+    fun testABaselineChecksWholeFilesOfTheTouchedFoldersAndFindingsOffTheDiffGoToTheSummary() {
+        FakeChatServer { completion(baselineAnswer) }.use { server ->
+            val result = runAiReview(options(UrlEngine("qwen", "qwen3.8-27b", server.url, 32768, 4096, null), baseline("Node", "app.ts", "Dockerfile")))
+            assertEquals(AiReviewResult(1, listOf("Node"), emptyList()), result)
+            // One request: the other folders the pull request touches have none of the files.
+            val prompt = JsonParser.parseString(server.requests.single().body).asJsonObject["messages"].asJsonArray[0].asJsonObject["content"].asString
+            assertTrue(prompt, prompt.contains("## Folder\n\nsrc\n\n## Missing files\n\nThe folder has no file for:\n\n- src/Dockerfile\n\n## src/app.ts\n\n```\n1| line 1\n"))
+            assertFalse(prompt, prompt.contains("```diff"))
+            assertEquals(listOf("src/app.ts" to 5), session.require().drafts.all().map { it.path to it.startLine })
+            assertEquals(
+                "### Node (qwen (qwen3.8-27b))\n\n**src**: Two rules are not met.\n\n- `src/app.ts:10` — On an unchanged line\n\n- `src/Dockerfile:1` — There is no Dockerfile",
+                session.require().drafts.summary(),
+            )
+        }
+    }
+
+    fun testABaselineRunsWithACommandLineEngineIsSkippedWithoutItsFilesAndReportsWhatDoesNotFitAModel() {
+        if (SystemInfo.isWindows) return
+        assertEquals(AiReviewResult(1, listOf("Node"), emptyList()), runAiReview(options(answering(baselineAnswer), baseline("Node", "app.ts"))))
+        assertEquals(AiReviewResult(0, emptyList(), emptyList()), runAiReview(options(answering(baselineAnswer), baseline("Java", "pom.xml"))))
+        assertNoWorktrees()
+        FakeChatServer { completion(baselineAnswer) }.use { server ->
+            runAiReview(options(UrlEngine("qwen", "qwen3.8-27b", server.url, 4196, 4096, null), baseline("Tiny", "app.ts")))
+            assertEquals(0, server.requests.size)
+            val summary = session.require().drafts.summary()
+            assertTrue(summary, summary.endsWith("### Tiny (qwen (qwen3.8-27b))\n\n" + message("ai.tooLargeForModel", "src")))
+        }
+    }
 }

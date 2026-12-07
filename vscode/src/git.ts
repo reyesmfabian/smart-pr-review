@@ -100,6 +100,11 @@ export async function showFile(cwd: string, sha: string, path: string): Promise<
   return (await tryGit(cwd, ["show", `${sha}:${path}`])) ?? "";
 }
 
+/** Paths, from the repository root, of every file under `folder` at `sha`. */
+export async function listFiles(cwd: string, sha: string, folder: string): Promise<string[]> {
+  return ((await tryGit(cwd, ["ls-tree", "-r", "-z", "--name-only", sha, "--", `${folder}/`])) ?? "").split("\0").filter(Boolean);
+}
+
 /** Head-side lines covered by the diff hunks of `file` (the lines GitHub accepts review comments on). */
 export async function diffRanges(cwd: string, base: string, head: string, file: ChangedFile): Promise<LineRange[]> {
   return parseHunkRanges(await fileDiff(cwd, base, head, file, 3));

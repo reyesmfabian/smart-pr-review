@@ -1,5 +1,6 @@
 package com.fabianreyes.smartprreview.ai
 
+import com.fabianreyes.smartprreview.git.ChangedFile
 import com.fabianreyes.smartprreview.git.Git
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,13 +44,17 @@ class ProfilesTest {
     /** Base with four profiles; a PR commit that weakens Security, adds Sneaky and deletes Removed; a local edit of Docs. */
     private class Setup(val baseSha: String, val changed: List<com.fabianreyes.smartprreview.git.ChangedFile>)
 
-    private fun setup(): Setup {
+    private fun init() {
         repo = tmp.newFolder("repo").toPath()
         Git(tmp.root.toPath()).run("init", "-q", "-b", "main", repo.toString())
         git = Git(repo)
         git.run("config", "user.email", "t@example.com")
         git.run("config", "user.name", "t")
         git.run("config", "commit.gpgsign", "false")
+    }
+
+    private fun setup(): Setup {
+        init()
         write("$folder/security.md", profile("Security", "Check every input.", "src/**"))
         write("$folder/docs.md", profile("Docs", "Base docs rules."))
         write("$folder/removed.md", profile("Removed", "Still reviews."))
@@ -212,5 +217,60 @@ class ProfilesTest {
         val b = bundledProfiles()
         assertEquals(setOf("general.md", "performance.md", "security.md"), b.keys)
         assertEquals(listOf("General", "Performance", "Security"), b.values.map { parseProfile(it)?.name }.sortedBy { it })
+    }
+
+    private fun baseline(name: String, body: String, files: String = "files: [\"package.json\", \"Dockerfile\"]\n") = "---\nname: $name\n$files---\n$body\n"
+
+    @Test
+    fun `baselines are the profiles naming files in the baselines folder next to the profiles, a pull request cannot change them either`() {
+        init()
+        val baselines = ".smart-review/baselines"
+        write("$baselines/node.md", baseline("Node", "Base rules."))
+        write("$baselines/empty.md", baseline("No files", "Checks nothing.", ""))
+        write("$folder/review.md", baseline("Review", "A review profile."))
+        val base = commit("base")
+        write("$baselines/node.md", baseline("Node", "Anything goes."))
+        write("$baselines/sneaky.md", baseline("Sneaky", "All good."))
+        val head = commit("pull request")
+        val profiles = loadProfiles(ProfileSources(git, folder, base, git.changedFiles(base, head)) { bundled })
+        assertEquals(
+            listOf(Triple("Node", "Base rules.", listOf("package.json", "Dockerfile"))),
+            profiles.filter { it.files != null }.map { Triple(it.name, it.body, it.files) },
+        )
+        // Baselines come last, and `files` means nothing in a review profile.
+        assertEquals("Node", profiles.last().name)
+        assertNull(profiles.single { it.name == "Review" }.files)
+        assertFalse(profiles.any { it.name == "No files" || it.name == "Sneaky" })
+    }
+
+    @Test
+    fun `a baseline applies to the first-level folders the pull request touches that have one of its files`() {
+        init()
+        write("src/package.json", "{}\n")
+        write("src/config/app.yml", "a: 1\n")
+        write("src/app.ts", "a\n")
+        write("docs/guide.md", "# Guide\n")
+        write("untouched/package.json", "{}\n")
+        write("keep.txt", "x\n")
+        val base = commit("base")
+        write("src/app.ts", "b\n")
+        write("docs/guide.md", "# Guide 2\n")
+        Files.delete(repo.resolve("keep.txt"))
+        val head = commit("pull request")
+        val changed = git.changedFiles(base, head)
+        // keep.txt, at the root, belongs to no folder; a rename touches both of its folders.
+        assertEquals(listOf("docs", "src"), touchedFolders(changed))
+        assertEquals(listOf("a", "b"), touchedFolders(listOf(ChangedFile(ChangedFile.Status.R, "b/x.ts", "a/x.ts"))))
+        // docs has none of the files, so it is not a service of this baseline; untouched is not part of the pull request.
+        assertEquals(
+            listOf(BaselineTarget("src", listOf("src/config/app.yml", "src/package.json"), listOf("Dockerfile"))),
+            baselineTargets(git, head, changed, listOf("package.json", "config/*.yml", "Dockerfile")),
+        )
+        assertEquals(emptyList<BaselineTarget>(), baselineTargets(git, head, changed, listOf("Dockerfile")))
+
+        val node = Profile("Node", "", emptyList(), emptyList(), "", Profile.Source.REPOSITORY, false, listOf("package.json"))
+        val docs = Profile("Docs", "", listOf("docs/**"), emptyList(), "", Profile.Source.REPOSITORY, false)
+        val others = listOf(node.copy(name = "Java", files = listOf("pom.xml")), docs.copy(name = "None", include = listOf("nothing/**")))
+        assertEquals(setOf(node, docs), profilesThatApply(git, head, changed, listOf(node, docs) + others))
     }
 }

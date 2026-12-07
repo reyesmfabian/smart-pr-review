@@ -37,6 +37,8 @@ Bundled review profiles come from [`../profiles/`](../profiles/), copied into
 the plugin by Gradle. Edit the originals there, not `build/`.
 To write your own, see the [profile guide](../docs/review-profiles.md), or give an AI agent
 [these instructions](../docs/review-profile-agent-instructions.md).
+The guide also covers [baselines](../docs/review-profiles.md#baselines): rules every service
+folder of a monorepo must meet, checked on whole files instead of the diff.
 The repository-wide [MIT license](../LICENSE) applies to both plugins.
 See the [IntelliJ changelog](CHANGELOG.md) for version history.
 See the [privacy notice](PRIVACY.md) for repository requests, local storage and optional AI processing.

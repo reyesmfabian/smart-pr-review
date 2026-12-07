@@ -22,7 +22,7 @@ import {
   type UrlEngineConfig,
   urlChatModel,
 } from "./engines";
-import { appliesTo, loadProfiles, type Profile } from "./profiles";
+import { appliesTo, baselineTargets, loadProfiles, type Profile } from "./profiles";
 import { type Engine, engineLabel, runAiReview } from "./runReview";
 
 export const DEFAULT_PROFILES_FOLDER = ".smart-review/profiles";
@@ -180,10 +180,18 @@ async function review(
     changed: c.files,
     bundledDir: join(extensionPath, "profiles"),
   });
-  const selected = await pickProfiles(
-    profiles,
-    c.files.filter((f) => f.status !== "D").map((f) => f.path),
-  );
+  const changed = c.files.filter((f) => f.status !== "D").map((f) => f.path);
+  // A profile applies to the changed files it matches; a baseline, to the touched folders that have its files.
+  const applies = new Set<Profile>();
+  for (const profile of profiles) {
+    const matches = profile.files
+      ? (await baselineTargets(session.repoRoot, c.pr.headSha, c.files, profile.files)).length > 0
+      : changed.some((path) => appliesTo(profile, path));
+    if (matches) {
+      applies.add(profile);
+    }
+  }
+  const selected = await pickProfiles(profiles, applies);
   if (!selected?.length) {
     return;
   }
@@ -249,28 +257,45 @@ async function review(
   }
 }
 
-async function pickProfiles(profiles: readonly Profile[], changed: readonly string[]): Promise<Profile[] | undefined> {
+/** The picker's items: the review profiles, then the baselines under their own heading; the ones in `applies` come checked. */
+export function profileItems(profiles: readonly Profile[], applies: ReadonlySet<Profile>): (vscode.QuickPickItem & { profile?: Profile })[] {
+  const item = (profile: Profile) => {
+    const origin = profile.source === "bundled" ? vscode.l10n.t("bundled") : profile.local ? vscode.l10n.t("local") : "";
+    const noMatch = profile.files
+      ? vscode.l10n.t("No folder the pull request touches has the files of this baseline.")
+      : vscode.l10n.t("No changed file matches this profile.");
+    return {
+      label: profile.name,
+      description: [profile.description, origin && `(${origin})`].filter(Boolean).join(" "),
+      detail: applies.has(profile) ? undefined : noMatch,
+      picked: applies.has(profile),
+      profile,
+    };
+  };
+  const baselines = profiles.filter((p) => p.files);
+  if (baselines.length === 0) {
+    return profiles.map(item);
+  }
+  const heading = (label: string) => ({ label, kind: vscode.QuickPickItemKind.Separator });
+  return [
+    heading(vscode.l10n.t("Review profiles")),
+    ...profiles.filter((p) => !p.files).map(item),
+    heading(vscode.l10n.t("Baseline")),
+    ...baselines.map(item),
+  ];
+}
+
+async function pickProfiles(profiles: readonly Profile[], applies: ReadonlySet<Profile>): Promise<Profile[] | undefined> {
   if (profiles.length === 0) {
     void vscode.window.showWarningMessage(vscode.l10n.t("No review profiles found."));
     return undefined;
   }
-  const items = profiles.map((profile) => {
-    const applies = changed.some((path) => appliesTo(profile, path));
-    const origin = profile.source === "bundled" ? vscode.l10n.t("bundled") : profile.local ? vscode.l10n.t("local") : "";
-    return {
-      label: profile.name,
-      description: [profile.description, origin && `(${origin})`].filter(Boolean).join(" "),
-      detail: applies ? undefined : vscode.l10n.t("No changed file matches this profile."),
-      picked: applies,
-      profile,
-    };
-  });
-  const picked = await vscode.window.showQuickPick(items, {
+  const picked = await vscode.window.showQuickPick(profileItems(profiles, applies), {
     canPickMany: true,
     title: vscode.l10n.t("Review with AI"),
     placeHolder: vscode.l10n.t("Choose the review profiles"),
   });
-  return picked?.map((item) => item.profile);
+  return picked?.flatMap((item) => (item.profile ? [item.profile] : []));
 }
 
 /** An engine of smartPrReview.engines: a command, or a server reached by URL. */

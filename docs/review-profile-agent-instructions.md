@@ -74,6 +74,14 @@ Do not report <noise to avoid: formatting, naming preferences, what CI already c
 For each problem, say what can go wrong and how to fix it.
 ```
 
+## Baselines
+
+If the user asks for a **baseline** (rules every service of a monorepo must always meet, whether or not a pull request changes those lines), write `<kebab-case-name>.md` in the `baselines` folder next to the profiles folder (`.smart-review/baselines/` by default) instead.
+
+- Replace `include` and `exclude` with `files`: globs of the few files to read, written from a service folder (`"package.json"`, not `"billing/package.json"`). Do not list the services: every first-level folder a pull request touches is checked when it has one of those files.
+- The instructions state the rules those files must meet, in concrete terms ("`package.json` depends on `@acme/logging` 4.x"), and the severity of each. Do not write "review the changes": the whole files are checked, not a diff.
+- Look at two or three existing services first, so the rules match what the compliant ones already do.
+
 ## Example
 
 For "a profile for our database migrations" in a repository with migrations in `db/migrations/`:
