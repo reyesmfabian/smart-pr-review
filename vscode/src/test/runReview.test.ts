@@ -456,4 +456,16 @@ suite("runAiReview", () => {
     assert.strictEqual(small.prompts.length, 0);
     assert.match(session.require().drafts.summary(), /### Tiny \(qwen \(fake\)\)\n\nNot reviewed, too large for the model: src$/);
   });
+
+  test("a baseline finding about a file the pull request does not change stays there, even when a changed file elsewhere has its name", async () => {
+    session.dispose();
+    repo = await makeRepo({ base: { "src/extra.ts": "old\n" }, head: { "extra.ts": "new\n" } });
+    session = new ReviewSession(new FakeProvider(repo), repo.root, "origin", memento(), "github:octo/app");
+    await session.open(1);
+    const fake = fakeModel(JSON.stringify({ summary: "", findings: [{ file: "src/extra.ts", line: 1, severity: "error", message: "Old content" }] }));
+    const result = await runAiReview(options({ kind: "copilot", id: "copilot", model: fake.model }, [{ ...profile("Node"), files: ["extra.ts"] }]));
+    // extra.ts, at the root, is added by the pull request: the finding must not become a comment on its line 1.
+    assert.deepStrictEqual(result, { drafts: 0, reviewed: ["Node"], failures: [] });
+    assert.match(session.require().drafts.summary(), /- `src\/extra\.ts:1` — Old content$/);
+  });
 });

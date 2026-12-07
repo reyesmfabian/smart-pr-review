@@ -598,4 +598,13 @@ class RunReviewTest : BasePlatformTestCase() {
             assertTrue(summary, summary.endsWith("### Tiny (qwen (qwen3.8-27b))\n\n" + message("ai.tooLargeForModel", "src")))
         }
     }
+
+    fun testABaselineFindingAboutAFileThePullRequestDoesNotChangeStaysThereEvenWhenAChangedFileElsewhereHasItsName() {
+        if (SystemInfo.isWindows) return
+        // .mcp.json, at the root, is added by the pull request: the finding must not become a comment on its line 1.
+        val json = """{"summary":"","findings":[{"file":"src/.mcp.json","line":1,"severity":"error","message":"Not allowed here"}]}"""
+        assertEquals(AiReviewResult(0, listOf("Node"), emptyList()), runAiReview(options(answering(json), baseline("Node", "app.ts"))))
+        val summary = session.require().drafts.summary()
+        assertTrue(summary, summary.endsWith("- `src/.mcp.json:1` — Not allowed here"))
+    }
 }

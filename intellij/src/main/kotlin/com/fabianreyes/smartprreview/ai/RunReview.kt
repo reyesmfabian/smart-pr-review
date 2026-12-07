@@ -283,7 +283,9 @@ private fun reviewInParts(batches: PromptBatches, profile: Profile, engine: Revi
 /** Applies [output] to [c], the pull request that was reviewed; null when it is no longer the open one (nothing applied). */
 private fun applyOutput(o: AiReviewOptions, c: OpenPullRequest, git: Git, profile: Profile, output: ReviewOutput): Int? {
     val paths = c.files.filter { it.status != ChangedFile.Status.D }.map { it.path }
-    val findings = output.findings.map { it.copy(file = changedPath(it.file, paths)) }
+    // A baseline's paths are already whole (see reviewBaseline), and may name files the pull request does not change:
+    // matching them by their ending would move a finding to a changed file of the same name elsewhere.
+    val findings = if (profile.files != null) output.findings else output.findings.map { it.copy(file = changedPath(it.file, paths)) }
     val commentable = mutableMapOf<String, List<LineRange>?>()
     val changed = mutableMapOf<String, List<LineRange>>()
     val lineCounts = mutableMapOf<String, Int>()

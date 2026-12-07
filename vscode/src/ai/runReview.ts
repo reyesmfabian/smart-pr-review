@@ -379,7 +379,9 @@ async function reviewWithProfile(o: AiReviewOptions, profile: Profile, worktree:
 async function applyOutput(o: AiReviewOptions, profile: Profile, output: ReviewOutput): Promise<number> {
   const c = o.session.require();
   const paths = c.files.filter((f) => f.status !== "D").map((f) => f.path);
-  const findings = output.findings.map((f) => ({ ...f, file: changedPath(f.file, paths) }));
+  // A baseline's paths are already whole (see reviewBaseline), and may name files the pull request does not change:
+  // matching them by their ending would move a finding to a changed file of the same name elsewhere.
+  const findings = profile.files ? output.findings : output.findings.map((f) => ({ ...f, file: changedPath(f.file, paths) }));
   const commentable = new Map<string, LineRange[] | "all">();
   const changed = new Map<string, LineRange[]>();
   const lineCounts = new Map<string, number>();
